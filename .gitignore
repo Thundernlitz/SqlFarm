@@ -1,0 +1,19 @@
+# Secrets & local environment
+backend/.env
+.env
+
+# Python virtual environment & cache
+backend/.venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Godot local import cache
+godot/.godot/
+.godot/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
