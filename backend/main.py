@@ -112,6 +112,21 @@ class MarketSellPayload(BaseModel):
     qty: int = Field(default=1, ge=1, le=99)
 
 
+class CraftPayload(BaseModel):
+    tool_name: str
+
+
+CRAFT_RECIPES = {
+    "axe_basic":          {"ingredients": {"wood": 3, "stone": 2}, "desc": "+1 wood per tree chop."},
+    "pickaxe_basic":      {"ingredients": {"wood": 2, "stone": 3}, "desc": "+1 stone/ore per rock hit."},
+    "watering_can_basic": {"ingredients": {"stone": 2, "iron_ore": 1}, "desc": "Spare watering can."},
+    "hoe_basic":          {"ingredients": {"wood": 2, "stone": 1}, "desc": "Sturdy farming hoe."},
+    "scythe_basic":       {"ingredients": {"wood": 2, "iron_ore": 2, "stone": 1}, "desc": "35% chance for 2x harvest."},
+    "shovel_basic":       {"ingredients": {"planks": 2, "iron_ore": 1}, "desc": "Heavy-duty soil shovel."},
+    "fishing_rod_basic":  {"ingredients": {"planks": 2, "wood": 2, "stone": 1}, "desc": "Crafted pond fishing rod."},
+}
+
+
 class DemoRecordPayload(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     category: str = Field(default="farming", max_length=40)
@@ -762,6 +777,39 @@ def get_trades(pid: int = Depends(current_player_id)):
                 (pid,),
             )
             return {"trades": [serialize_row(r) for r in cur.fetchall()]}
+
+
+# ---------- Town Crafter / Blacksmith ----------
+
+@app.get("/crafter/recipes")
+def crafter_recipes():
+    out = []
+    for tool_name, info in CRAFT_RECIPES.items():
+        out.append({
+            "ToolName": tool_name,
+            "Description": info["desc"],
+            "Ingredients": [{"ResourceName": k, "Qty": v} for k, v in info["ingredients"].items()],
+        })
+    return {"recipes": out}
+
+
+@app.post("/crafter/craft")
+def craft_tool(payload: CraftPayload, pid: int = Depends(current_player_id)):
+    recipe = CRAFT_RECIPES.get(payload.tool_name)
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Unknown crafting recipe")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            for rname, qty in recipe["ingredients"].items():
+                remove_inventory_resource(cur, pid, rname, qty, f"craft_{payload.tool_name}")
+            add_inventory_tool(cur, pid, payload.tool_name, 1)
+            cur.execute(
+                "INSERT INTO Trade (Player_ID, MarketName, ToolName, Qty, Price, Action) VALUES (%s, 'HardwareDepot', %s, 1, 0, 'CONVERT')",
+                (pid, payload.tool_name),
+            )
+            cur.execute("UPDATE Player SET EXP = EXP + 20 WHERE Player_ID = %s", (pid,))
+            state = fetch_full_state(cur, pid)
+    return {"message": f"Crafted {payload.tool_name} at Town Forge!", "state": state}
 
 
 @app.post("/quests/{quest_id}/claim")

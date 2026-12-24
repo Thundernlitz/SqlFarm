@@ -1,9 +1,9 @@
 extends CharacterBody2D
 ## Top-down player controller using supplied farmer_a_sampler.png.
 
-const SPEED: float = 195.0
-const WORLD_MIN: Vector2 = Vector2(40, 88)
-const WORLD_MAX: Vector2 = Vector2(1240, 622)
+const SPEED: float = 230.0
+const WORLD_MIN: Vector2 = Vector2(40, 60)
+const WORLD_MAX: Vector2 = Vector2(2560, 1660)
 
 var sprite: Sprite2D
 var facing: String = "down"
@@ -36,6 +36,15 @@ func _ready() -> void:
 	sprite.scale = Vector2(1.45, 1.45)
 	sprite.offset = Vector2(0, -18)
 	add_child(sprite)
+
+	# Feet collider so CharacterBody2D collides smoothly with solid trees, rocks, buildings & pond
+	var body_shape: CollisionShape2D = CollisionShape2D.new()
+	var cap: CircleShape2D = CircleShape2D.new()
+	cap.radius = 12.0
+	body_shape.shape = cap
+	body_shape.position = Vector2(0, -2)
+	add_child(body_shape)
+
 	_apply_frame()
 
 
