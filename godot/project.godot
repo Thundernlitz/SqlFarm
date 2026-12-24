@@ -17,6 +17,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 [autoload]
 
 Api="*res://scripts/api_client.gd"
+Sound="*res://scripts/audio_manager.gd"
 
 [display]
 
