@@ -289,6 +289,8 @@ def fetch_full_state(cur, player_id: int) -> dict:
     used, cap = get_storage_stats(cur, player_id)
     player["Storage_Used"] = used
     player["Storage_Cap"] = cap
+    well_lvl = get_building_level(cur, player_id, "Well")
+    player["Water_Cap"] = 20 + well_lvl * 15
 
     cur.execute(
         """

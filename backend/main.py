@@ -12,6 +12,7 @@ from game_logic import (
     SEASONS,
     add_inventory_resource,
     add_inventory_tool,
+    advance_crop_growth,
     bump_quest_progress,
     exp_to_level,
     fetch_full_state,
@@ -185,7 +186,7 @@ def register(payload: AuthPayload):
             cur.execute(
                 """
                 INSERT INTO Player (PlayerName, Password, Coins, EXP, Pos_x, Pos_y, Water_Reserve, Current_Season, Day_Number)
-                VALUES (%s, %s, 180, 0, 420.0, 360.0, 10, 'spring', 1)
+                VALUES (%s, %s, 180, 0, 560.0, 740.0, 10, 'spring', 1)
                 """,
                 (username, pw_hash),
             )
@@ -265,6 +266,10 @@ def next_season(pid: int = Depends(current_player_id)):
                 "UPDATE Player SET Current_Season = %s, Day_Number = Day_Number + 1 WHERE Player_ID = %s",
                 (nxt, pid),
             )
+            # Restock marketplace shops at the start of each new season
+            cur.execute("UPDATE FarmersShop SET StockOfSeeds = LEAST(300, StockOfSeeds + 40)")
+            cur.execute("UPDATE HardwareDepot SET StockOfTools = LEAST(100, StockOfTools + 10)")
+            cur.execute("UPDATE GeneralStore SET StockOfSeeds = LEAST(250, StockOfSeeds + 30), StockOfTools = LEAST(80, StockOfTools + 8)")
             state = fetch_full_state(cur, pid)
     return {"message": f"Season changed to {nxt.upper()}!", "state": state}
 
@@ -404,7 +409,7 @@ def harvest_plot(coord: PlotCoord, pid: int = Depends(current_player_id)):
     with get_conn() as conn:
         with conn.cursor() as cur:
             # Tick growth first
-            fetch_full_state(cur, pid)
+            advance_crop_growth(cur, pid)
             base_id = get_base_id(cur, pid)
             cur.execute("SELECT Current_Season FROM Player WHERE Player_ID = %s", (pid,))
             season = cur.fetchone()["Current_Season"]
@@ -694,13 +699,33 @@ def market_buy(payload: MarketBuyPayload, pid: int = Depends(current_player_id))
             lvl = exp_to_level(int(pl["EXP"]))
             season = pl["Current_Season"]
 
+            if payload.market_name not in ("FarmersShop", "HardwareDepot", "GeneralStore"):
+                raise HTTPException(status_code=400, detail=f"Unknown shop: {payload.market_name}")
+
             if payload.item_type == "resource":
                 cur.execute("SELECT * FROM Resources WHERE ResourceName = %s", (payload.item_name,))
                 res = cur.fetchone()
                 if not res:
                     raise HTTPException(status_code=404, detail="Resource not found")
+                if payload.market_name == "HardwareDepot":
+                    raise HTTPException(status_code=400, detail="Hardware Depot only sells tools")
+                if payload.market_name == "FarmersShop" and res["Category"] not in ("seed", "misc"):
+                    raise HTTPException(status_code=400, detail="Farmers Shop only sells seeds and farming supplies")
                 if lvl < int(res["Unlock_Level"]):
                     raise HTTPException(status_code=400, detail=f"Requires Level {res['Unlock_Level']}")
+                if res["Category"] == "seed":
+                    if payload.market_name == "FarmersShop":
+                        cur.execute("SELECT StockOfSeeds FROM FarmersShop LIMIT 1")
+                        stock_row = cur.fetchone()
+                        if not stock_row or int(stock_row["StockOfSeeds"]) < payload.qty:
+                            have_s = int(stock_row["StockOfSeeds"]) if stock_row else 0
+                            raise HTTPException(status_code=400, detail=f"Farmers Shop only has {have_s} seeds left (advance season to restock)")
+                    elif payload.market_name == "GeneralStore":
+                        cur.execute("SELECT StockOfSeeds FROM GeneralStore LIMIT 1")
+                        stock_row = cur.fetchone()
+                        if not stock_row or int(stock_row["StockOfSeeds"]) < payload.qty:
+                            have_s = int(stock_row["StockOfSeeds"]) if stock_row else 0
+                            raise HTTPException(status_code=400, detail=f"General Store only has {have_s} seeds left (advance season to restock)")
                 unit = get_dynamic_price(int(res["Buy_Price"]), res["Season"], season, 0, is_sell=False)
                 total = unit * payload.qty
                 if coins < total:
@@ -717,12 +742,26 @@ def market_buy(payload: MarketBuyPayload, pid: int = Depends(current_player_id))
                     (pid, payload.market_name, payload.item_name, payload.qty, total),
                 )
             else:
+                if payload.market_name == "FarmersShop":
+                    raise HTTPException(status_code=400, detail="Farmers Shop does not sell tools — visit Hardware Depot or General Store")
                 cur.execute("SELECT * FROM Tools WHERE ToolName = %s", (payload.item_name,))
                 tool = cur.fetchone()
                 if not tool:
                     raise HTTPException(status_code=404, detail="Tool not found")
                 if lvl < int(tool["UnlockLevel"]):
                     raise HTTPException(status_code=400, detail=f"Requires Level {tool['UnlockLevel']}")
+                if payload.market_name == "HardwareDepot":
+                    cur.execute("SELECT StockOfTools FROM HardwareDepot LIMIT 1")
+                    stock_row = cur.fetchone()
+                    if not stock_row or int(stock_row["StockOfTools"]) < payload.qty:
+                        have_t = int(stock_row["StockOfTools"]) if stock_row else 0
+                        raise HTTPException(status_code=400, detail=f"Hardware Depot only has {have_t} tools left (advance season to restock)")
+                elif payload.market_name == "GeneralStore":
+                    cur.execute("SELECT StockOfTools FROM GeneralStore LIMIT 1")
+                    stock_row = cur.fetchone()
+                    if not stock_row or int(stock_row["StockOfTools"]) < payload.qty:
+                        have_t = int(stock_row["StockOfTools"]) if stock_row else 0
+                        raise HTTPException(status_code=400, detail=f"General Store only has {have_t} tools left (advance season to restock)")
                 total = int(tool["Buy_Price"]) * payload.qty
                 if coins < total:
                     raise HTTPException(status_code=400, detail=f"Need {total} coins (have {coins})")
@@ -746,6 +785,8 @@ def market_buy(payload: MarketBuyPayload, pid: int = Depends(current_player_id))
 def market_sell(payload: MarketSellPayload, pid: int = Depends(current_player_id)):
     with get_conn() as conn:
         with conn.cursor() as cur:
+            if payload.market_name not in ("FarmersShop", "GeneralStore"):
+                raise HTTPException(status_code=400, detail="Hardware Depot only deals in tools — sell items at Farmers Shop or General Store")
             cur.execute("SELECT Current_Season FROM Player WHERE Player_ID = %s", (pid,))
             season = cur.fetchone()["Current_Season"]
             market_lvl = get_building_level(cur, pid, "Market")
@@ -754,6 +795,8 @@ def market_sell(payload: MarketSellPayload, pid: int = Depends(current_player_id
             res = cur.fetchone()
             if not res:
                 raise HTTPException(status_code=404, detail="Resource not found")
+            if payload.market_name == "FarmersShop" and res["Category"] not in ("seed", "misc", "produce"):
+                raise HTTPException(status_code=400, detail="Farmers Shop only accepts crops, seeds, and farm supplies")
 
             remove_inventory_resource(cur, pid, payload.resource_name, payload.qty, f"sell_{payload.market_name}")
             unit = get_dynamic_price(int(res["Base_Price"]), res["Season"], season, market_lvl, is_sell=True)
