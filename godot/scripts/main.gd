@@ -113,6 +113,8 @@ var scarecrow_sprite: Sprite2D = null
 var scarecrow_timer: float = 0.0
 var npc_sprites: Array[Sprite2D] = []
 var npc_anim_timer: float = 0.0
+var wandering_npcs: Array[Dictionary] = []
+var npc_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var y_sort_nodes: Array[Dictionary] = []
 var pond_ripples: Array[Dictionary] = []
 var pond_ripple_timer: float = 0.0
@@ -189,6 +191,7 @@ func _process(delta: float) -> void:
 			rnode.modulate.a = 0.25 + 0.35 * (0.5 + 0.5 * sin(pond_ripple_timer * 1.8 + phase))
 
 	if logged_in:
+		_update_wandering_npcs(delta)
 		_update_zone_label()
 		_update_nearby_interactable()
 		_update_y_sort()
@@ -488,16 +491,16 @@ func _build_world() -> void:
 	# 1. Deep lush undergrowth bases (paired with curved overlapping grass blades)
 	ground_homestead = _add_tiled_tex(Vector2(0, 0), Vector2(1350, 1020), _make_calm_grass_tex(Color(0.18, 0.34, 0.10), 101))
 	ground_forest = _add_tiled_tex(Vector2(0, 1020), Vector2(1350, 680), _make_calm_grass_tex(Color(0.13, 0.27, 0.08), 202))
-	ground_quarry = _add_tiled_tex(Vector2(1350, 1020), Vector2(1250, 680), _make_calm_gravel_tex(303))
+	ground_quarry = _add_tiled_tex(Vector2(1350, 1020), Vector2(1250, 680), _load_tex("res://assets/generated/quarry_ground.png"))
 	ground_town = _add_tiled_tex(Vector2(1350, 0), Vector2(1250, 1020), _make_calm_grass_tex(Color(0.19, 0.36, 0.11), 404))
 
-	# Softened town cobblestone central plaza
-	_add_tiled_ground(Vector2(1500, 320), Vector2(920, 380), 14, 28, Color(0.95, 0.92, 0.87, 0.72))
-	var plaza_tint: ColorRect = _add_rect(Vector2(1500, 320), Vector2(920, 380), Color(0.76, 0.72, 0.66, 0.22))
-	plaza_tint.z_index = -4
+	# Textured town cobblestone central plaza with stone curb
+	var plaza_curb: ColorRect = _add_rect(Vector2(1494, 314), Vector2(932, 392), Color(0.38, 0.36, 0.33, 0.92))
+	plaza_curb.z_index = -5
+	_add_tiled_tex(Vector2(1500, 320), Vector2(920, 380), _load_tex("res://assets/generated/plaza_cobble.png"), Color(0.96, 0.94, 0.90))
 
-	# Connecting Calm Dirt Roads
-	var dirt_tex: Texture2D = _make_calm_dirt_tex(505)
+	# Connecting Textured Dirt Roads
+	var dirt_tex: Texture2D = _load_tex("res://assets/generated/road_dirt.png")
 	_add_tiled_tex(Vector2(180, 740), Vector2(2150, 68), dirt_tex)
 	_add_tiled_tex(Vector2(684, 676), Vector2(64, 864), dirt_tex) # leads right into south farm gate!
 	_add_tiled_tex(Vector2(1920, 680), Vector2(68, 840), dirt_tex)
@@ -593,27 +596,46 @@ func _build_world() -> void:
 			"sprite": tsp,
 		})
 
-	# ---------- ZONE 3: STONE QUARRY (22 Textured Stone & Iron Ore Boulders) ----------
+	# ---------- ZONE 3: STONE QUARRY (Mine Entrance, Cliffs, Carts, Stone/Iron/Crystal Boulders) ----------
+	# Terraced cliff border walls framing the quarry
+	for cx: float in [1450.0, 1610.0, 1770.0, 2130.0, 2290.0, 2450.0]:
+		_add_prop("res://assets/generated/quarry_cliff.png", Vector2(cx, 1082), Vector2(1.05, 1.0))
+		_add_solid_box(Vector2(cx, 1094), Vector2(162, 34))
+
+	# Timber-framed Old Mine Shaft Entrance
+	_add_clickable_sprite("res://assets/generated/mine_entrance.png", Vector2(1955, 1102), Vector2(1.35, 1.35), "Old Mine Shaft", func() -> void:
+		_open_tip_dialog("Old Mine Shaft", "Deep tunnels lead underground, sealed for safety.\n\nMine the surface Stone, Iron Ore (gold veins), and glowing Crystal Ore nodes around the quarry!")
+	, Vector2(132, 62), true, "Inspect Old Mine Shaft", 125.0, 2.0)
+
+	# Loaded Ore Mine Carts & Mining Props
+	_add_prop("res://assets/generated/mine_cart.png", Vector2(1870, 1215), Vector2(1.15, 1.15))
+	_add_solid_box(Vector2(1870, 1222), Vector2(54, 26))
+	_add_prop("res://assets/generated/mine_cart.png", Vector2(2040, 1215), Vector2(1.15, 1.15))
+	_add_solid_box(Vector2(2040, 1222), Vector2(54, 26))
+	_add_prop("res://assets/environment/lights/lantern_post.png", Vector2(1815, 1140), Vector2(1.35, 1.35))
+	_add_prop("res://assets/environment/lights/lantern_post.png", Vector2(2095, 1140), Vector2(1.35, 1.35))
+	_add_prop("res://assets/environment/storage_furniture/crate.png", Vector2(1745, 1265), Vector2(1.4, 1.4))
+	_add_prop("res://assets/environment/storage_furniture/barrel.png", Vector2(2165, 1265), Vector2(1.4, 1.4))
+
 	var rock_spots: Array[Vector2] = [
-		Vector2(1490, 1160), Vector2(1620, 1190), Vector2(1770, 1140), Vector2(2090, 1150),
-		Vector2(2260, 1180), Vector2(2430, 1150), Vector2(1520, 1390), Vector2(1690, 1420),
+		Vector2(1490, 1185), Vector2(1620, 1205), Vector2(1740, 1170), Vector2(2165, 1175),
+		Vector2(2285, 1195), Vector2(2430, 1175), Vector2(1520, 1390), Vector2(1690, 1420),
 		Vector2(1820, 1460), Vector2(2060, 1410), Vector2(2230, 1460), Vector2(2420, 1380),
 		Vector2(1560, 1560), Vector2(1790, 1580), Vector2(2150, 1580), Vector2(2390, 1550),
-		Vector2(1415, 1240), Vector2(1830, 1225), Vector2(2170, 1290), Vector2(2485, 1265),
+		Vector2(1415, 1260), Vector2(1830, 1295), Vector2(2170, 1310), Vector2(2485, 1265),
 		Vector2(1445, 1495), Vector2(2020, 1605),
 	]
-	var tex_rock_stone: Texture2D = ArtTextures.make_textured_rock_tex(false)
-	var tex_rock_iron: Texture2D = ArtTextures.make_textured_rock_tex(true)
-	var tex_rock_rubble: Texture2D = ArtTextures.make_textured_rubble_tex()
 	for j in range(rock_spots.size()):
-		var is_iron: bool = (j % 3 == 1)
+		var is_crystal: bool = (j == 7 or j == 10 or j == 14)
+		var is_iron: bool = (not is_crystal) and (j % 3 == 1)
 		var rnode: Area2D = HarvestNodeScript.new() as Area2D
 		rnode.position = rock_spots[j]
-		rnode.set("resource_name", "iron_ore" if is_iron else "stone")
-		rnode.set("full_tex_path", "res://assets/generated/rock_iron.png" if is_iron else "res://assets/generated/rock_stone.png")
-		rnode.set("custom_full_tex", tex_rock_iron if is_iron else tex_rock_stone)
+		rnode.set("resource_name", "iron_ore" if (is_iron or is_crystal) else "stone")
+		if is_crystal:
+			rnode.set("full_tex_path", "res://assets/generated/ore_crystal.png")
+		else:
+			rnode.set("full_tex_path", "res://assets/generated/rock_iron.png" if is_iron else "res://assets/generated/rock_stone.png")
 		rnode.set("depleted_tex_path", "res://assets/generated/rock_rubble.png")
-		rnode.set("custom_depleted_tex", tex_rock_rubble)
 		rnode.set("full_scale", Vector2(1.42, 1.42))
 		rnode.set("depleted_scale", Vector2(1.18, 1.18))
 		rnode.set("solid_size", Vector2(44, 28))
@@ -1051,14 +1073,41 @@ func _add_npc(role: String, pos: Vector2, caption: String, prompt_txt: String, c
 	holder.add_child(sp)
 	npc_sprites.append(sp)
 
-	_add_solid_box(pos + Vector2(0, -2), Vector2(26, 16))
-	interactables.append({
+	var sb: StaticBody2D = StaticBody2D.new()
+	sb.position = pos + Vector2(0, -2)
+	var cs: CollisionShape2D = CollisionShape2D.new()
+	var rs: RectangleShape2D = RectangleShape2D.new()
+	rs.size = Vector2(26, 16)
+	cs.shape = rs
+	sb.add_child(cs)
+	add_child(sb)
+
+	var sort_entry: Dictionary = {"node": holder, "foot_y": pos.y + 4.0}
+	y_sort_nodes.append(sort_entry)
+
+	var interact_entry: Dictionary = {
 		"pos": pos,
 		"radius": 95.0,
 		"prompt": prompt_txt,
 		"action": cb,
-		"node": null,
+		"node": holder,
 		"sprite": sp,
+	}
+	interactables.append(interact_entry)
+
+	npc_rng.randomize()
+	wandering_npcs.append({
+		"holder": holder,
+		"sprite": sp,
+		"body": sb,
+		"sort": sort_entry,
+		"interact": interact_entry,
+		"target": pos,
+		"bounds": Rect2(1545, 360, 815, 300),
+		"speed": npc_rng.randf_range(38.0, 56.0),
+		"wait": npc_rng.randf_range(0.6, 2.8),
+		"walking": false,
+		"bob_phase": npc_rng.randf_range(0.0, 6.28),
 	})
 
 	var lbl: Label = Label.new()
@@ -1715,6 +1764,57 @@ func _update_zone_label() -> void:
 		plot_bar.visible = logged_in and (z == "Homestead")
 
 
+func _update_wandering_npcs(delta: float) -> void:
+	for entry: Dictionary in wandering_npcs:
+		var holder: Node2D = entry["holder"] as Node2D
+		var sp: Sprite2D = entry["sprite"] as Sprite2D
+		var sb: StaticBody2D = entry["body"] as StaticBody2D
+		var sort_e: Dictionary = entry["sort"] as Dictionary
+		var inter_e: Dictionary = entry["interact"] as Dictionary
+		var bounds: Rect2 = entry["bounds"] as Rect2
+		if modal_panel.visible:
+			sp.offset = Vector2(0, -18)
+			continue
+		var walking: bool = bool(entry["walking"])
+		if walking:
+			var target: Vector2 = entry["target"] as Vector2
+			var diff: Vector2 = target - holder.position
+			if diff.length() < 6.0:
+				entry["walking"] = false
+				entry["wait"] = npc_rng.randf_range(1.6, 4.2)
+				sp.offset = Vector2(0, -18)
+			else:
+				var dir: Vector2 = diff.normalized()
+				var spd: float = float(entry["speed"])
+				var nxt: Vector2 = holder.position + dir * spd * delta
+				# Keep clear of the central fountain
+				if nxt.distance_to(Vector2(1960, 515)) < 78.0:
+					entry["walking"] = false
+					entry["wait"] = 0.8
+				else:
+					nxt.x = clampf(nxt.x, bounds.position.x, bounds.end.x)
+					nxt.y = clampf(nxt.y, bounds.position.y, bounds.end.y)
+					holder.position = nxt
+					sb.position = nxt + Vector2(0, -2)
+					sort_e["foot_y"] = nxt.y + 4.0
+					inter_e["pos"] = nxt
+					if absf(dir.x) > 0.15:
+						sp.flip_h = dir.x < 0.0
+					var phase: float = float(entry["bob_phase"]) + delta * 11.0
+					entry["bob_phase"] = phase
+					sp.offset = Vector2(0, -18.0 - absf(sin(phase)) * 3.5)
+		else:
+			var wt: float = float(entry["wait"]) - delta
+			entry["wait"] = wt
+			sp.offset = Vector2(0, -18)
+			if wt <= 0.0:
+				entry["target"] = Vector2(
+					npc_rng.randf_range(bounds.position.x, bounds.end.x),
+					npc_rng.randf_range(bounds.position.y, bounds.end.y)
+				)
+				entry["walking"] = true
+
+
 func _update_nearby_interactable() -> void:
 	if modal_panel.visible or lbl_prompt == null:
 		active_interactable = {}
@@ -1728,7 +1828,7 @@ func _update_nearby_interactable() -> void:
 	var best: Dictionary = {}
 	for entry: Dictionary in interactables:
 		var n: Variant = entry.get("node", null)
-		if n != null and bool(n.get("is_depleted")):
+		if n != null and (n as Node).has_method("harvest") and bool(n.get("is_depleted")):
 			continue
 		var d: float = player.position.distance_to(entry["pos"] as Vector2)
 		var rad: float = float(entry["radius"])
@@ -2304,12 +2404,15 @@ func _open_crafter_panel() -> void:
 		for mat_name: String in ["wood", "stone", "iron_ore", "planks"]:
 			hh.add_child(_make_resource_chip(mat_name, int(counts.get(mat_name, 0))))
 
+		var player_lvl: int = int(state.get("player", {}).get("Level", 1))
 		for rv: Variant in d.get("recipes", []) as Array:
 			var rec: Dictionary = rv as Dictionary
 			var tname: String = str(rec["ToolName"])
+			var req_lvl: int = int(rec.get("UnlockLevel", 1))
+			var lvl_unlocked: bool = player_lvl >= req_lvl
 			var ingredients: Array = rec.get("Ingredients", []) as Array
 
-			var can_craft: bool = true
+			var can_craft: bool = lvl_unlocked
 			for iv: Variant in ingredients:
 				var ing: Dictionary = iv as Dictionary
 				var rn: String = str(ing["ResourceName"])
@@ -2349,9 +2452,10 @@ func _open_crafter_panel() -> void:
 			row.add_child(mid_v)
 
 			var title_l: Label = Label.new()
-			title_l.text = tname.replace("_basic", "").replace("_", " ").capitalize()
+			var lock_suffix: String = "" if lvl_unlocked else "  [LOCKED: Lv%d Req]" % req_lvl
+			title_l.text = "%s (Lv%d)%s" % [tname.replace("_basic", "").replace("_", " ").capitalize(), req_lvl, lock_suffix]
 			title_l.add_theme_font_size_override("font_size", 15)
-			title_l.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+			title_l.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56) if lvl_unlocked else Color(1.0, 0.62, 0.48))
 			mid_v.add_child(title_l)
 
 			var desc_l: Label = Label.new()
@@ -2369,7 +2473,7 @@ func _open_crafter_panel() -> void:
 			mid_v.add_child(chips_row)
 
 			var cbtn: Button = Button.new()
-			cbtn.text = "Craft" if can_craft else "Need Mats"
+			cbtn.text = "Craft" if can_craft else ("Lv%d Req" % req_lvl if not lvl_unlocked else "Need Mats")
 			cbtn.custom_minimum_size = Vector2(118, 40)
 			cbtn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			cbtn.add_theme_font_size_override("font_size", 13)

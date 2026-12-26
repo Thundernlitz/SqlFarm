@@ -292,9 +292,36 @@ def unlock_plot(coord: PlotCoord, pid: int = Depends(current_player_id)):
                 raise HTTPException(status_code=400, detail="Plot is already unlocked")
 
             house_lvl = get_building_level(cur, pid, "House")
+            cur.execute("SELECT Coins, EXP FROM Player WHERE Player_ID = %s", (pid,))
+            pl_row = cur.fetchone()
+            coins = int(pl_row["Coins"])
+            player_lvl = exp_to_level(int(pl_row["EXP"]))
+
+            # Restriction 1: Must be adjacent (N/S/E/W) to an already-unlocked plot
+            cur.execute(
+                """
+                SELECT COUNT(*) AS adj FROM Plots
+                WHERE Base_ID = %s AND Is_Unlocked = 1
+                  AND ((ABS(Pos_x - %s) = 1 AND Pos_y = %s)
+                    OR (ABS(Pos_y - %s) = 1 AND Pos_x = %s))
+                """,
+                (base_id, coord.pos_x, coord.pos_y, coord.pos_y, coord.pos_x),
+            )
+            if int(cur.fetchone()["adj"]) == 0:
+                raise HTTPException(status_code=400, detail="Plot must be adjacent (N/S/E/W) to an unlocked plot!")
+
+            # Restriction 2: Level / House level gates for outer & rocky plots
+            if plot["Type"] == "rocky" and player_lvl < 3 and house_lvl < 2:
+                raise HTTPException(status_code=400, detail="Rocky plots require Player Level 3 or House Level 2!")
+            is_outer = coord.pos_x in (0, 7) or coord.pos_y in (0, 5)
+            if is_outer and player_lvl < 2 and house_lvl < 2:
+                raise HTTPException(status_code=400, detail="Outer border plots require Player Level 2 or House Level 2!")
+
             cost = max(20, PLOT_UNLOCK_BASE_COST - (house_lvl - 1) * 5)
-            cur.execute("SELECT Coins FROM Player WHERE Player_ID = %s", (pid,))
-            coins = int(cur.fetchone()["Coins"])
+            if is_outer:
+                cost += 15
+            if plot["Type"] == "rocky":
+                cost += 20
             if coins < cost:
                 raise HTTPException(status_code=400, detail=f"Need {cost} coins to unlock (have {coins})")
 
@@ -826,10 +853,17 @@ def get_trades(pid: int = Depends(current_player_id)):
 
 @app.get("/crafter/recipes")
 def crafter_recipes():
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT ToolName, UnlockLevel, AttributeBonus FROM Tools")
+            tool_meta = {r["ToolName"]: r for r in cur.fetchall()}
     out = []
     for tool_name, info in CRAFT_RECIPES.items():
+        meta = tool_meta.get(tool_name, {})
         out.append({
             "ToolName": tool_name,
+            "UnlockLevel": int(meta.get("UnlockLevel", 1)),
+            "AttributeBonus": int(meta.get("AttributeBonus", 1)),
             "Description": info["desc"],
             "Ingredients": [{"ResourceName": k, "Qty": v} for k, v in info["ingredients"].items()],
         })
@@ -843,6 +877,17 @@ def craft_tool(payload: CraftPayload, pid: int = Depends(current_player_id)):
         raise HTTPException(status_code=404, detail="Unknown crafting recipe")
     with get_conn() as conn:
         with conn.cursor() as cur:
+            # Enforce Tools.UnlockLevel restriction from MySQL
+            cur.execute("SELECT EXP FROM Player WHERE Player_ID = %s", (pid,))
+            player_lvl = exp_to_level(int(cur.fetchone()["EXP"]))
+            cur.execute("SELECT UnlockLevel FROM Tools WHERE ToolName = %s", (payload.tool_name,))
+            trow = cur.fetchone()
+            req_lvl = int(trow["UnlockLevel"]) if trow else 1
+            if player_lvl < req_lvl:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"LOCKED: {payload.tool_name} requires Player Level {req_lvl} (you are Level {player_lvl})",
+                )
             for rname, qty in recipe["ingredients"].items():
                 remove_inventory_resource(cur, pid, rname, qty, f"craft_{payload.tool_name}")
             add_inventory_tool(cur, pid, payload.tool_name, 1)

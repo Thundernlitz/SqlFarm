@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3 uid="uid://sqlfarmv2_main"]
+[gd_scene format=3 uid="uid://bwesm3dqt5k6c"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://bhp5uk57pxqhj" path="res://scripts/main.gd" id="1_main"]
 
-[node name="Main" type="Node2D"]
+[node name="Main" type="Node2D" unique_id=1467637795]
 script = ExtResource("1_main")
